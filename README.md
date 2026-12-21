@@ -78,7 +78,7 @@ Mide cuánto tardan **tus** equipos en apagarse y cuánto dura **tu** batería a
 ## Límites conocidos
 
 - **El medidor de entrada puede mentir.** Si se alimenta antes de la UPS, se apaga con el corte y Home Assistant puede seguir mostrando el último valor. Por eso el corte de red se decide con dos señales de tres.
-- **UPS sin entrada con red presente:** los servidores se apagan, pero el ESP32 no los corta ni los reenciende, porque para él la red nunca se fue. Hay que encenderlos a mano.
+- **UPS sin entrada con red presente:** los servidores se apagan, pero el ESP32 no los corta ni los reenciende, porque para él la red nunca se fue. Hay que encenderlos a mano. Pero si el medidor se queda congelado con la red presente (por ejemplo, si salta el termomagnético de la UPS), el apagado no se dispara.
 - **El canal de la PC** está listo en el ESP32, pero la automatización publicada no lo usa.
 
 ## Licencia
@@ -157,7 +157,7 @@ Measure how long **your** machines take to shut down and how long **your** batte
 ## Known limitations
 
 - **The input meter can lie.** If it is powered from before the UPS, it dies with the outage and Home Assistant may keep showing the last value. That is why a mains outage needs two signals out of three.
-- **UPS without input while mains is present:** the servers shut down, but the ESP32 neither cuts them nor powers them back on, because for it mains never left. They have to be turned on by hand.
+- **UPS without input while mains is present:** the servers shut down, but the ESP32 neither cuts them nor powers them back on, because for it mains never left. They have to be turned on by hand. But if the meter freezes while mains is present (for example, if the UPS breaker trips), the shutdown is not triggered.
 - **The PC channel** is ready on the ESP32, but the published automation does not use it.
 
 ## License
