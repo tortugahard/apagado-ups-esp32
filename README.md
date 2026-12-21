@@ -72,7 +72,7 @@ Mide cuánto tardan **tus** equipos en apagarse y cuánto dura **tu** batería a
 
 1. Activa **Apagado UPS - modo prueba**: recorre la secuencia con tiempos cortos y no apaga ningún servidor.
 2. Desenchufa el cargador y simula una segunda señal de corte.
-3. Al terminar, llama a la acción `esphome.apagado_unraid_proxmox_cancelar_secuencia` y desactiva el modo prueba.
+3. Al terminar, llama a la acción `esphome.apagado_unraid_proxmox_cancelar_secuencia` y **desactiva el modo prueba. Si queda activado, los servidores no se apagan en un corte real.**
 4. Recién después, haz una prueba real, con copias de seguridad al día.
 
 ## Límites conocidos
@@ -151,7 +151,7 @@ Measure how long **your** machines take to shut down and how long **your** batte
 
 1. Turn on **Apagado UPS - modo prueba** (test mode): it runs the sequence with short timings and shuts down no server.
 2. Unplug the charger and simulate a second outage signal.
-3. When done, call the `esphome.apagado_unraid_proxmox_cancelar_secuencia` action and turn test mode off.
+3. When done, call the `esphome.apagado_unraid_proxmox_cancelar_secuencia` action and **turn test mode off. If you leave it on, the servers will not shut down in a real outage.**
 4. Only then run a real test, with up-to-date backups.
 
 ## Known limitations
