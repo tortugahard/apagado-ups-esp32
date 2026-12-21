@@ -1,0 +1,194 @@
+# ==============================================================================
+#  Apagado automático por corte de luz con ESP32 — Home Assistant (package)
+#  Proyecto de tortugahard · A tortugahard project
+#  https://tortugahard.com · https://www.youtube.com/@TortugaHard
+#  Video: https://youtu.be/KCRgcNUznHE
+#
+#  Copyright (c) 2026 Tortuga Hard · Licencia MIT / MIT License (ver LICENSE)
+#
+#  ES: Se entrega sin garantía. Está probado en una sola instalación: adáptalo y
+#      pruébalo en la tuya antes de confiarle tus equipos. Los trabajos eléctricos
+#      los tiene que hacer alguien capacitado.
+#  EN: Provided without warranty. Tested on a single installation: adapt it and
+#      test it on yours before trusting it with your equipment. Electrical work
+#      must be done by a qualified person.
+# ==============================================================================
+
+# ES: Cambia por los tuyos:
+#       sensor.ups_potencia_entrada        medidor de potencia a la entrada de la UPS (W)
+#       binary_sensor.ping_iot_1 / _2      ping a dos equipos SIN respaldo de la UPS
+#       binary_sensor.ping_unraid          ping al servidor Unraid
+#       IP_DE_UNRAID, TU_CLAVE_SSH, IP_DE_PROXMOX, NOMBRE_DEL_NODO, notify.mobile_app_tu_telefono
+# EN: Replace with yours:
+#       sensor.ups_potencia_entrada        power meter at the UPS input (W)
+#       binary_sensor.ping_iot_1 / _2      ping to two devices NOT backed by the UPS
+#       binary_sensor.ping_unraid          ping to the Unraid server
+#       IP_DE_UNRAID, TU_CLAVE_SSH, IP_DE_PROXMOX, NOMBRE_DEL_NODO, notify.mobile_app_tu_telefono
+
+input_boolean:
+  # ES: Actívalo antes de tocar el tablero o la UPS: la automatización no actúa.
+  # EN: Turn it on before working on the panel or the UPS: the automation will not act.
+  mantenimiento_tablero_ups:
+    name: Mantenimiento tablero UPS
+    icon: mdi:tools
+  # ES: Recorre la secuencia con tiempos cortos y sin apagar ningún servidor.
+  # EN: Runs the sequence with short timings and without shutting down any server.
+  apagado_ups_modo_prueba:
+    name: Apagado UPS - modo prueba
+    icon: mdi:test-tube
+
+shell_command:
+  # ES: En Unraid, la clave está limitada a un solo comando (ver README).
+  # EN: On Unraid, the key is restricted to a single command (see README).
+  apagar_unraid: >-
+    ssh -i /config/.ssh/TU_CLAVE_SSH -o UserKnownHostsFile=/config/.ssh/known_hosts
+    -o ConnectTimeout=10 -T root@IP_DE_UNRAID
+
+rest_command:
+  apagar_proxmox:
+    url: "https://IP_DE_PROXMOX:8006/api2/json/nodes/NOMBRE_DEL_NODO/status"
+    method: post
+    headers:
+      Authorization: !secret token_proxmox
+    content_type: "application/x-www-form-urlencoded"
+    payload: "command=shutdown"
+    # ES: Proxmox usa un certificado propio. Solo para red local.
+    # EN: Proxmox uses a self-signed certificate. Local network only.
+    verify_ssl: false
+
+script:
+  aviso_ups:
+    alias: Aviso UPS
+    mode: queued
+    fields:
+      mensaje:
+        name: Mensaje
+        required: true
+        selector:
+          text:
+    sequence:
+      - action: telegram_bot.send_message
+        continue_on_error: true
+        data:
+          message: "{{ mensaje }}"
+      - action: notify.mobile_app_tu_telefono
+        continue_on_error: true
+        data:
+          message: "{{ mensaje }}"
+          data:
+            priority: high
+            ttl: 0
+
+automation:
+  - id: apagado_ordenado_por_corte_de_luz
+    alias: Apagado ordenado por corte de luz
+    description: >-
+      Votación 2 de 3 (cargador, entrada de la UPS, pings) o UPS sin entrada.
+      Apaga Unraid y Proxmox y avisa al ESP32.
+    mode: single
+    triggers:
+      # ES: Dos de tres señales de "no hay red" durante 20 s.
+      # EN: Two out of three "mains is gone" signals for 20 s.
+      - trigger: template
+        id: corte_red
+        value_template: >-
+          {% set cargador = is_state('binary_sensor.apagado_unraid_proxmox_red_cargador', 'off') %}
+          {% set p = states('sensor.ups_potencia_entrada') %}
+          {% set ups = p in ['unavailable', 'unknown'] or p | float(0) < 20 %}
+          {% set ping = is_state('binary_sensor.ping_iot_1', 'off')
+                        and is_state('binary_sensor.ping_iot_2', 'off') %}
+          {{ [cargador, ups, ping] | select | list | count >= 2 }}
+        for: "00:00:20"
+      # ES: Hay red, pero la UPS no recibe energía (por ejemplo, su termomagnético abajo).
+      # EN: Mains is fine but the UPS gets no power (e.g. its breaker tripped).
+      - trigger: numeric_state
+        id: ups_sin_entrada
+        entity_id: sensor.ups_potencia_entrada
+        below: 20
+        for: "00:03:00"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.mantenimiento_tablero_ups
+        state: "off"
+    actions:
+      - variables:
+          prueba: "{{ is_state('input_boolean.apagado_ups_modo_prueba', 'on') }}"
+          etiqueta: "{{ ' (PRUEBA)' if prueba else '' }}"
+          motivo: "{{ 'corte de luz' if trigger.id == 'corte_red' else 'la UPS se quedó sin entrada' }}"
+      - action: script.aviso_ups
+        data:
+          mensaje: "⚡ UPS{{ etiqueta }}: {{ motivo }}. Empieza el apagado ordenado."
+      - action: esphome.apagado_unraid_proxmox_apagado_iniciado
+      # ES: En modo prueba no se manda la orden de apagado.
+      # EN: In test mode the shutdown command is not sent.
+      - if: "{{ not prueba }}"
+        then:
+          - action: shell_command.apagar_unraid
+      - wait_template: >-
+          {{ is_state('binary_sensor.ping_unraid', 'off')
+             and is_state('binary_sensor.apagado_unraid_proxmox_unraid_encendido', 'off') }}
+        timeout: "{{ '00:00:30' if prueba else '00:15:00' }}"
+        continue_on_timeout: true
+      - variables:
+          unraid_ok: "{{ prueba or wait.completed }}"
+      - if: "{{ unraid_ok }}"
+        then:
+          - delay: "{{ '00:00:10' if prueba else '00:02:00' }}"
+          # ES: El ESP32 vuelve a comprobar todo antes de cortar.
+          # EN: The ESP32 checks everything again before cutting.
+          - action: esphome.apagado_unraid_proxmox_cortar_unraid
+          - action: script.aviso_ups
+            data:
+              mensaje: "✅ UPS{{ etiqueta }}: Unraid apagado. Corte pedido al ESP32."
+        else:
+          - action: script.aviso_ups
+            data:
+              mensaje: "⚠️ UPS{{ etiqueta }}: Unraid no se apagó a tiempo. NO se corta su alimentación."
+      - action: script.aviso_ups
+        data:
+          mensaje: "🔌 UPS{{ etiqueta }}: apagando Proxmox. HA se apaga con él; el ESP32 sigue solo."
+      - if: "{{ prueba }}"
+        then:
+          - action: esphome.apagado_unraid_proxmox_proxmox_apagandose
+        else:
+          - action: rest_command.apagar_proxmox
+            response_variable: resp
+            continue_on_error: true
+          - if: "{{ resp is defined and resp.status == 200 }}"
+            then:
+              - action: esphome.apagado_unraid_proxmox_proxmox_apagandose
+            else:
+              - action: script.aviso_ups
+                data:
+                  mensaje: "❌ UPS: Proxmox no aceptó la orden de apagado. Revisar."
+
+  # ES: Recordatorio cada 4 h si el modo mantenimiento quedó activado.
+  # EN: Reminder every 4 h if maintenance mode was left on.
+  - id: aviso_mantenimiento_tablero_ups_olvidado
+    alias: Aviso mantenimiento tablero UPS olvidado
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.mantenimiento_tablero_ups
+        to: "on"
+        for:
+          hours: 4
+    actions:
+      - repeat:
+          while:
+            - condition: state
+              entity_id: input_boolean.mantenimiento_tablero_ups
+              state: "on"
+          sequence:
+            - action: script.aviso_ups
+              data:
+                mensaje: >-
+                  ⚠️ El modo mantenimiento del tablero UPS sigue activo desde hace
+                  {{ ((now() - states.input_boolean.mantenimiento_tablero_ups.last_changed).total_seconds() / 3600) | round(1) }} h.
+                  Si hay un corte, el apagado automático no va a actuar.
+            - wait_for_trigger:
+                - trigger: state
+                  entity_id: input_boolean.mantenimiento_tablero_ups
+                  to: "off"
+              timeout:
+                hours: 4
