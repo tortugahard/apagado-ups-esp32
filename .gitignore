@@ -1,0 +1,6 @@
+secrets.yaml
+.esphome/
+*.bak
+id_*
+*.pem
+*.key
