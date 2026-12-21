@@ -1,0 +1,382 @@
+# ==============================================================================
+#  Apagado automático por corte de luz con ESP32 — ESPHome
+#  Proyecto de tortugahard · A tortugahard project
+#  https://tortugahard.com · https://www.youtube.com/@TortugaHard
+#  Video: https://youtu.be/KCRgcNUznHE
+#
+#  Copyright (c) 2026 Tortuga Hard · Licencia MIT / MIT License (ver LICENSE)
+#
+#  ES: Se entrega sin garantía. Está probado en una sola instalación: adáptalo y
+#      pruébalo en la tuya antes de confiarle tus equipos. Los trabajos eléctricos
+#      los tiene que hacer alguien capacitado.
+#  EN: Provided without warranty. Tested on a single installation: adapt it and
+#      test it on yours before trusting it with your equipment. Electrical work
+#      must be done by a qualified person.
+# ==============================================================================
+
+# ES: Valores que conviene revisar antes de instalar.
+# EN: Values to review before installing.
+substitutions:
+  # ES: Espera entre el encendido de un equipo y el siguiente (Unraid -> Proxmox -> PC).
+  #     Si el segundo necesita que el primero ya esté listo (por ejemplo, máquinas
+  #     virtuales que montan carpetas del NAS), 10 s no alcanzan: mide cuánto tarda
+  #     tu NAS en publicar sus carpetas y usa ese tiempo más un margen.
+  # EN: Wait between powering one machine and the next (Unraid -> Proxmox -> PC).
+  #     If the second one needs the first one ready (e.g. VMs mounting NAS shares),
+  #     10 s is not enough: measure how long your NAS takes and add a margin.
+  espera_entre_equipos: 10s
+
+  # ES: Margen entre que el equipo se ve apagado y el corte de su alimentación.
+  # EN: Margin between seeing a machine off and cutting its power.
+  margen_corte: 20s
+
+esphome:
+  # ES: Si cambias el nombre, cambian las entidades y acciones en Home Assistant.
+  # EN: Changing the name also changes the entities and actions in Home Assistant.
+  name: apagado-unraid-proxmox
+  friendly_name: Apagado Unraid Proxmox
+
+esp32:
+  variant: esp32
+  flash_size: 4MB
+  framework:
+    type: esp-idf
+
+logger:
+
+api:
+  # ES: Por defecto, ESPHome reinicia la placa si pasa 15 minutos sin Home Assistant.
+  #     Aquí Home Assistant se apaga con los servidores y el ESP32 tiene que seguir solo.
+  # EN: By default ESPHome reboots the board after 15 minutes without Home Assistant.
+  #     Here Home Assistant goes down with the servers and the ESP32 must carry on alone.
+  reboot_timeout: 0s
+  encryption:
+    key: !secret api_key
+
+  # ES: Acciones que llama la automatización de Home Assistant.
+  # EN: Actions called by the Home Assistant automation.
+  actions:
+    # ES: Empieza el apagado. Sin esta marca, el ESP32 no reenciende nada.
+    # EN: Shutdown started. Without this flag the ESP32 will not power anything back on.
+    - action: apagado_iniciado
+      then:
+        - globals.set:
+            id: apagado_pedido
+            value: 'true'
+    # ES: Corta Unraid solo si no hay red y Unraid está realmente apagado.
+    # EN: Cuts Unraid only if mains is gone and Unraid is really off.
+    - action: cortar_unraid
+      then:
+        - if:
+            condition:
+              and:
+                - binary_sensor.is_off: red_cargador
+                - binary_sensor.is_off: unraid_encendido
+            then:
+              - switch.turn_on: rele_unraid
+    - action: proxmox_apagandose
+      then:
+        - script.execute: corte_proxmox
+    # ES: Canal de la PC: listo aquí, pero la automatización publicada no lo usa.
+    # EN: PC channel: ready here, but the published automation does not use it.
+    - action: pc_apagandose
+      then:
+        - script.execute: corte_pc
+    # ES: Cancela todo. Úsala al terminar una prueba.
+    # EN: Cancels everything. Use it when you finish a test.
+    - action: cancelar_secuencia
+      then:
+        - script.stop: corte_proxmox
+        - script.stop: corte_pc
+        - script.stop: reencendido
+        - globals.set:
+            id: apagado_pedido
+            value: 'false'
+
+ota:
+  - platform: esphome
+    encryption:
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # ES: Descomenta y pon la IP fija de la placa si está en otra VLAN (mDNS no cruza).
+  # EN: Uncomment and set the board's static IP if it is on another VLAN (mDNS won't cross).
+  # use_address: 192.0.2.10
+  reboot_timeout: 0s
+  ap:
+    ssid: "Apagado UPS Fallback"
+    password: !secret ap_password
+
+captive_portal:
+
+globals:
+  # ES: Se guarda en la memoria: sobrevive a un reinicio de la placa durante el corte.
+  # EN: Stored in flash: survives a board reboot during the outage.
+  - id: apagado_pedido
+    type: bool
+    restore_value: yes
+    initial_value: 'false'
+
+binary_sensor:
+  # ES: Cargador USB enchufado directo a la red, fuera de la UPS.
+  #     5 V -> 4K7 -> GPIO34 -> 6K8 -> GND (unos 3 V en el pin).
+  # EN: USB charger plugged straight into mains, outside the UPS.
+  - platform: gpio
+    id: red_cargador
+    name: "Red (cargador)"
+    device_class: power
+    pin:
+      number: GPIO34
+      mode: INPUT
+    filters:
+      - delayed_on: 2s
+      - delayed_off: 2s
+    on_press:
+      - script.execute: reencendido
+    on_release:
+      - script.stop: reencendido
+
+  # ES: 5 V de un conector Molex/SATA de cada equipo, aislados con un PC817.
+  #     Equipo encendido = pin en bajo, por eso "inverted".
+  # EN: 5 V from a Molex/SATA plug of each machine, isolated through a PC817.
+  #     Machine on = pin low, hence "inverted".
+  - platform: gpio
+    id: unraid_encendido
+    name: "Unraid encendido"
+    device_class: power
+    pin:
+      number: GPIO32
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    filters:
+      - delayed_on: 1s
+      - delayed_off: 3s
+
+  - platform: gpio
+    id: proxmox_encendido
+    name: "Proxmox encendido"
+    device_class: power
+    pin:
+      number: GPIO33
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    filters:
+      - delayed_on: 1s
+      - delayed_off: 3s
+
+  - platform: gpio
+    id: pc_encendida
+    name: "PC encendida"
+    device_class: power
+    pin:
+      number: GPIO13
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    filters:
+      - delayed_on: 1s
+      - delayed_off: 3s
+
+# ES: Los equipos van al contacto normalmente cerrado (NC): relé en reposo = con energía.
+#     Si el ESP32 falla, los equipos siguen alimentados.
+# EN: Machines are wired to the normally closed (NC) contact: relay idle = powered.
+#     If the ESP32 dies, the machines stay powered.
+switch:
+  - platform: gpio
+    id: rele_unraid
+    name: "Corte Unraid"
+    pin: GPIO26
+    restore_mode: RESTORE_DEFAULT_OFF
+    icon: mdi:power-plug-off
+  - platform: gpio
+    id: rele_proxmox
+    name: "Corte Proxmox"
+    pin: GPIO27
+    restore_mode: RESTORE_DEFAULT_OFF
+    icon: mdi:power-plug-off
+  - platform: gpio
+    id: rele_pc
+    name: "Corte PC"
+    pin: GPIO25
+    restore_mode: RESTORE_DEFAULT_OFF
+    icon: mdi:power-plug-off
+
+# ES: Tiempos ajustables desde Home Assistant, sin volver a compilar.
+# EN: Timings adjustable from Home Assistant, no need to recompile.
+number:
+  # ES: Si Proxmox no se apagó en este tiempo, NO se le corta la alimentación.
+  # EN: If Proxmox has not shut down within this time, its power is NOT cut.
+  - platform: template
+    id: espera_proxmox
+    name: "Límite apagado Proxmox"
+    unit_of_measurement: min
+    min_value: 1
+    max_value: 30
+    step: 1
+    initial_value: 10
+    optimistic: true
+    restore_value: true
+    entity_category: config
+  - platform: template
+    id: limite_pc
+    name: "Límite apagado PC"
+    unit_of_measurement: min
+    min_value: 1
+    max_value: 30
+    step: 1
+    initial_value: 10
+    optimistic: true
+    restore_value: true
+    entity_category: config
+  # ES: Cuánto tiene que durar la red estable antes de reencender (y dar tiempo a la batería).
+  # EN: How long mains must stay up before powering back on (gives the battery some time).
+  - platform: template
+    id: red_estable
+    name: "Red estable para reencender"
+    unit_of_measurement: min
+    min_value: 1
+    max_value: 60
+    step: 1
+    initial_value: 15
+    optimistic: true
+    restore_value: true
+    entity_category: config
+  # ES: Segundos sin energía antes de devolverla. El equipo la ve "volver" y arranca solo,
+  #     si su BIOS tiene activado "Restore on AC Power Loss".
+  # EN: Seconds without power before restoring it. The machine sees AC "come back" and boots,
+  #     as long as "Restore on AC Power Loss" is enabled in its BIOS.
+  - platform: template
+    id: corte_reencendido
+    name: "Corte de reencendido"
+    unit_of_measurement: s
+    min_value: 10
+    max_value: 300
+    step: 5
+    initial_value: 60
+    optimistic: true
+    restore_value: true
+    entity_category: config
+
+script:
+  - id: corte_proxmox
+    mode: single
+    then:
+      - wait_until:
+          condition:
+            binary_sensor.is_off: proxmox_encendido
+          timeout: !lambda 'return (uint32_t) (id(espera_proxmox).state * 60000);'
+      - if:
+          condition:
+            binary_sensor.is_off: proxmox_encendido
+          then:
+            - delay: ${margen_corte}
+            - if:
+                condition:
+                  and:
+                    - binary_sensor.is_off: proxmox_encendido
+                    - binary_sensor.is_off: red_cargador
+                then:
+                  - switch.turn_on: rele_proxmox
+
+  - id: corte_pc
+    mode: single
+    then:
+      - wait_until:
+          condition:
+            binary_sensor.is_off: pc_encendida
+          timeout: !lambda 'return (uint32_t) (id(limite_pc).state * 60000);'
+      - if:
+          condition:
+            binary_sensor.is_off: pc_encendida
+          then:
+            - delay: ${margen_corte}
+            - if:
+                condition:
+                  and:
+                    - binary_sensor.is_off: pc_encendida
+                    - binary_sensor.is_off: red_cargador
+                then:
+                  - switch.turn_on: rele_pc
+
+  # ES: Vuelve la red: espera a que sea estable, corta los equipos que estén apagados
+  #     y les devuelve la energía de a uno. Un equipo encendido no se toca.
+  # EN: Mains is back: waits until it is stable, cuts the machines that are off and
+  #     powers them back one at a time. A machine that is on is left alone.
+  - id: reencendido
+    mode: restart
+    then:
+      - delay: !lambda 'return (uint32_t) (id(red_estable).state * 60000);'
+      - if:
+          condition:
+            lambda: 'return id(apagado_pedido);'
+          then:
+            - script.stop: corte_proxmox
+            - script.stop: corte_pc
+            - if:
+                condition:
+                  binary_sensor.is_off: unraid_encendido
+                then:
+                  - switch.turn_on: rele_unraid
+            - if:
+                condition:
+                  binary_sensor.is_off: proxmox_encendido
+                then:
+                  - switch.turn_on: rele_proxmox
+            - if:
+                condition:
+                  binary_sensor.is_off: pc_encendida
+                then:
+                  - switch.turn_on: rele_pc
+            - delay: !lambda 'return (uint32_t) (id(corte_reencendido).state * 1000);'
+            - switch.turn_off: rele_unraid
+            - delay: ${espera_entre_equipos}
+            - switch.turn_off: rele_proxmox
+            - delay: ${espera_entre_equipos}
+            - switch.turn_off: rele_pc
+            - globals.set:
+                id: apagado_pedido
+                value: 'false'
+
+sensor:
+  - platform: uptime
+    name: "Tiempo encendido"
+    entity_category: diagnostic
+
+debug:
+
+text_sensor:
+  - platform: debug
+    reset_reason:
+      name: "Motivo del último reinicio"
+
+# ES: LED azul de la placa: parpadea mientras no hay conexión con Home Assistant.
+# EN: On-board blue LED: blinks while Home Assistant is not connected.
+output:
+  - platform: gpio
+    id: led_azul
+    pin: GPIO2
+
+interval:
+  - interval: 500ms
+    then:
+      - if:
+          condition:
+            api.connected:
+              state_subscription_only: true
+          then:
+            - output.turn_off: led_azul
+          else:
+            - lambda: |-
+                static bool encendido = false;
+                encendido = !encendido;
+                if (encendido) {
+                  id(led_azul).turn_on();
+                } else {
+                  id(led_azul).turn_off();
+                }
