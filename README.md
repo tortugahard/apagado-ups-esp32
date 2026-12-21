@@ -2,7 +2,7 @@
 
 **[English below](#automatic-power-outage-shutdown-with-an-esp32)**
 
-Mi UPS no se comunica con nada: ni USB, ni NUT, ni puerto serie. Este proyecto apaga mis servidores en orden cuando se corta la luz, les corta la alimentación y los vuelve a encender cuando la red es estable, con un ESP32, ESPHome y Home Assistant.
+Mi UPS tiene puerto RS232, pero no responde: ni con NUT ni con el software del fabricante. Este proyecto apaga mis servidores en orden cuando se corta la luz, les corta la alimentación y los vuelve a encender cuando la red es estable, con un ESP32, ESPHome y Home Assistant.
 
 ▶️ **Video:** [Mi UPS no se comunica, así que un ESP32 apaga mis servidores](https://youtu.be/KCRgcNUznHE)
 📺 [YouTube](https://www.youtube.com/@TortugaHard) · 📷 [Instagram](https://www.instagram.com/tortugahard/) · 🌐 [tortugahard.com](https://tortugahard.com)
@@ -89,7 +89,7 @@ Mide cuánto tardan **tus** equipos en apagarse y cuánto dura **tu** batería a
 
 # Automatic power-outage shutdown with an ESP32
 
-My UPS talks to nothing: no USB, no NUT, no serial port. This project shuts my servers down in order when power goes out, cuts their supply and powers them back on once mains is stable, using an ESP32, ESPHome and Home Assistant.
+My UPS has an RS232 port, but it won't respond: not to NUT, not to the vendor's software. This project shuts my servers down in order when power goes out, cuts their supply and powers them back on once mains is stable, using an ESP32, ESPHome and Home Assistant.
 
 ▶️ **Video (Spanish, English subtitles):** [My UPS won't talk, so an ESP32 shuts down my servers](https://youtu.be/KCRgcNUznHE)
 
